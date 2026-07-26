@@ -1,0 +1,99 @@
+services:
+  # ---------------------------------------------------------------------
+  # 1. Gateway (Público)
+  # Único punto de entrada HTTP. Render le asignará una URL pública.
+  # ---------------------------------------------------------------------
+  - type: web
+    name: iot-gateway
+    env: docker
+    dockerContext: .
+    dockerfilePath: ./gateway/Dockerfile
+    envVars:
+      - key: INGESTION_SERVICE_HOST
+        value: iot-ingestion-service # Nombre del Private Service en Render
+      - key: INGESTION_SERVICE_PORT
+        value: "10000" # Render expone servicios privados en el 10000 por defecto
+      - key: PROCESSING_SERVICE_HOST
+        value: iot-processing-service
+      - key: PROCESSING_SERVICE_PORT
+        value: "10000"
+      - key: HTTP_PROXY_TIMEOUT_SECONDS
+        value: "5.0"
+      - key: RPC_TIMEOUT_SECONDS
+        value: "5.0"
+      - key: CB_FAILURE_THRESHOLD
+        value: "5"
+      - key: CB_RESET_TIMEOUT
+        value: "15.0"
+      # Las credenciales se ingresarán en el dashboard de Render
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+
+  # ---------------------------------------------------------------------
+  # 2. Notification Service (Público)
+  # Expone el puerto para las conexiones SSE (Server-Sent Events) del frontend.
+  # ---------------------------------------------------------------------
+  - type: web
+    name: iot-notification-service
+    env: docker
+    dockerContext: .
+    dockerfilePath: ./notification-service/Dockerfile
+    envVars:
+      - key: MAX_RETRIES
+        value: "3"
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+
+  # ---------------------------------------------------------------------
+  # 3. Ingestion Service (Privado)
+  # Solo recibe peticiones internas del Gateway y publica en RabbitMQ.
+  # ---------------------------------------------------------------------
+  - type: pserv
+    name: iot-ingestion-service
+    env: docker
+    dockerContext: .
+    dockerfilePath: ./ingestion-service/Dockerfile
+    envVars:
+      - key: MAX_RETRIES
+        value: "3"
+      - key: RETRY_BASE_DELAY_SECONDS
+        value: "0.5"
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false
+
+  # ---------------------------------------------------------------------
+  # 4. Processing Service (Privado)
+  # Compite por mensajes en las colas. Recibe RPC interno del Gateway.
+  # ---------------------------------------------------------------------
+  - type: pserv
+    name: iot-processing-service
+    env: docker
+    dockerContext: .
+    dockerfilePath: ./processing-service/Dockerfile
+    envVars:
+      - key: MAX_RETRIES
+        value: "3"
+      - key: RETRY_BASE_DELAY_SECONDS
+        value: "0.5"
+      - key: TEMP_MAX_CELSIUS
+        value: "35.0"
+      - key: HUMIDITY_MAX_PERCENT
+        value: "85.0"
+      - key: RABBITMQ_HOST
+        sync: false
+      - key: RABBITMQ_USER
+        sync: false
+      - key: RABBITMQ_PASSWORD
+        sync: false

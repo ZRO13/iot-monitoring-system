@@ -1,0 +1,126 @@
+version: "3.9"
+
+services:
+  # ---------------------------------------------------------------------
+  # RabbitMQ: middleware / MOM (Unidad 1.4.3 y 3.1.6). La UI de management
+  # queda en http://localhost:15672 (user/pass: guest/guest) para que el
+  # estudiante visualice colas, exchanges y mensajes en la DLQ.
+  # ---------------------------------------------------------------------
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    container_name: iot-rabbitmq
+    ports:
+      - "5672:5672"    # protocolo AMQP
+      - "15672:15672"  # UI de administración
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - iot-network
+
+  # ---------------------------------------------------------------------
+  # Ingestion Service: 2 réplicas -> demuestra balanceo de carga desde
+  # el gateway (round-robin explícito en load_balancer.py).
+  # ---------------------------------------------------------------------
+  ingestion-service:
+    build:
+      context: .
+      dockerfile: ingestion-service/Dockerfile
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      MAX_RETRIES: "3"
+      RETRY_BASE_DELAY_SECONDS: "0.5"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    deploy:
+      replicas: 2
+    networks:
+      - iot-network
+
+  # ---------------------------------------------------------------------
+  # Processing Service: 3 réplicas -> "competing consumers" en RabbitMQ,
+  # balanceo de carga automático de mensajes entre workers.
+  # ---------------------------------------------------------------------
+  processing-service:
+    build:
+      context: .
+      dockerfile: processing-service/Dockerfile
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      MAX_RETRIES: "3"
+      RETRY_BASE_DELAY_SECONDS: "0.5"
+      TEMP_MAX_CELSIUS: "35.0"
+      HUMIDITY_MAX_PERCENT: "85.0"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    deploy:
+      replicas: 3
+    networks:
+      - iot-network
+
+  # ---------------------------------------------------------------------
+  # Notification Service: 1 réplica (consumidor de alertas + SSE).
+  # ---------------------------------------------------------------------
+  notification-service:
+    build:
+      context: .
+      dockerfile: notification-service/Dockerfile
+    ports:
+      - "8003:8000"
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      MAX_RETRIES: "3"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+    networks:
+      - iot-network
+
+  # ---------------------------------------------------------------------
+  # Gateway: único puerto expuesto al exterior. Hace proxy + balanceo de
+  # carga + RPC + circuit breaker.
+  # ---------------------------------------------------------------------
+  gateway:
+    build:
+      context: .
+      dockerfile: gateway/Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_USER: guest
+      RABBITMQ_PASSWORD: guest
+      INGESTION_SERVICE_HOST: ingestion-service
+      INGESTION_SERVICE_PORT: "8000"
+      PROCESSING_SERVICE_HOST: processing-service
+      PROCESSING_SERVICE_PORT: "8000"
+      HTTP_PROXY_TIMEOUT_SECONDS: "5.0"
+      RPC_TIMEOUT_SECONDS: "5.0"
+      CB_FAILURE_THRESHOLD: "5"
+      CB_RESET_TIMEOUT: "15.0"
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      ingestion-service:
+        condition: service_started
+      processing-service:
+        condition: service_started
+    networks:
+      - iot-network
+
+networks:
+  iot-network:
+    driver: bridge
