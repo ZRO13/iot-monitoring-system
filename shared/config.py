@@ -5,7 +5,6 @@ en docker-compose sin tocar el código (buena práctica de 12-factor apps).
 """
 import os
 
-
 class Settings:
     # --- Conexión a RabbitMQ (middleware / MOM) ---
     RABBITMQ_HOST: str = os.getenv("RABBITMQ_HOST", "rabbitmq")
@@ -15,9 +14,12 @@ class Settings:
 
     @property
     def RABBITMQ_URL(self) -> str:
+        # Lógica dinámica: En local (guest) el vhost queda vacío para usar la raíz '/'.
+        # En producción (CloudAMQP), el vhost debe ser idéntico al nombre de usuario.
+        vhost = "" if self.RABBITMQ_USER == "guest" else self.RABBITMQ_USER
         return (
             f"amqp://{self.RABBITMQ_USER}:{self.RABBITMQ_PASSWORD}"
-            f"@{self.RABBITMQ_HOST}:{self.RABBITMQ_PORT}/"
+            f"@{self.RABBITMQ_HOST}:{self.RABBITMQ_PORT}/{vhost}"
         )
 
     # --- Exchanges / colas (Pub/Sub y RPC) ---
@@ -37,6 +39,5 @@ class Settings:
     # --- Umbrales de negocio (para generar alertas) ---
     TEMP_MAX_CELSIUS: float = float(os.getenv("TEMP_MAX_CELSIUS", "35.0"))
     HUMIDITY_MAX_PERCENT: float = float(os.getenv("HUMIDITY_MAX_PERCENT", "85.0"))
-
 
 settings = Settings()
